@@ -1,0 +1,24 @@
+cff-version: 1.2.0
+message: "If you use this code or the grid, please cite it as below, together with the accompanying paper."
+title: "QFP simulation grid: impulsively generated fast magnetoacoustic wave trains"
+abstract: >-
+  Code, reader, viewer and a 16-run sample of a grid of 32 768 simulations of impulsively generated fast sausage
+  wave trains in a zero-beta plasma slab, over the density contrast, the steepness of the density profile and the
+  transverse and longitudinal widths of the initial pulse. The full grid is archived on Harvard Dataverse.
+type: software
+authors:
+  - family-names: Kolotkov
+    given-names: Dmitrii Y.
+    affiliation: "Centre for Fusion, Space and Astrophysics, Department of Physics, University of Warwick"
+    email: D.Kolotkov.1@warwick.ac.uk
+version: "0.4"
+license: Apache-2.0
+repository-code: "https://github.com/Warwick-Solar/qfp-simulation-grid"
+keywords:
+  - solar corona
+  - magnetohydrodynamic waves
+  - coronal seismology
+  - quasi-periodic fast-propagating waves
+  - simulation grid
+# To add once known: doi (Dataverse), date-released,
+# and preferred-citation (the Solar Physics paper).

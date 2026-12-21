@@ -1,0 +1,9 @@
+# Reading the runs (qfp_grid_read.py, the viewer): numpy, h5py, hdf5plugin (SZ3 decompression).
+# The example also needs matplotlib; running the grid also needs scipy; numba is optional (faster solver).
+# Tested with Python 3.14 (numpy 2.4, scipy 1.18, h5py 3.16, numba 0.65) and Python 3.10.
+numpy
+h5py
+hdf5plugin
+matplotlib
+scipy
+numba

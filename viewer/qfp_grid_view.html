@@ -1,0 +1,715 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>QFP simulation grid: viewer</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --fg:#1d2733; --muted:#5d6b7a; --line:#d5dbe2; --bg:#f6f7f9; --accent:#254d86; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; color:var(--fg); background:var(--bg); }
+  header { padding:14px 20px 10px; border-bottom:1px solid var(--line); background:#fff; display:flex; gap:18px; align-items:baseline; flex-wrap:wrap; }
+  header h1 { font-size:17px; margin:0; font-weight:600; }
+  header .sub { color:var(--muted); font-size:13px; }
+  main { padding:14px 20px 24px; max-width:1400px; }
+  .panel { background:#fff; border:1px solid var(--line); border-radius:8px; padding:12px 14px; margin-bottom:12px; }
+  .row { display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+  label.ctl { display:flex; flex-direction:column; gap:3px; font-size:12px; color:var(--muted); }
+  select, input[type=number] { font:inherit; padding:4px 6px; border:1px solid var(--line); border-radius:5px; background:#fff; color:var(--fg); min-width:84px; }
+  input[type=number] { width:70px; min-width:70px; }
+  button { font:inherit; padding:6px 14px; border:1px solid var(--accent); background:var(--accent); color:#fff; border-radius:6px; cursor:pointer; }
+  button.secondary { background:#fff; color:var(--accent); }
+  button:disabled { opacity:.45; cursor:default; }
+  #timeSlider { flex:1; min-width:260px; }
+  .tlabel { font-variant-numeric:tabular-nums; min-width:150px; }
+  #plotWrap { position:relative; }
+  canvas#plot { width:100%; display:block; background:#fff; }
+  #status { color:var(--muted); font-size:13px; min-height:18px; }
+  #status.err { color:#a3262a; }
+  #info { color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; }
+  .hint { color:var(--muted); font-size:12px; }
+  #drop { border:1.5px dashed var(--line); border-radius:8px; padding:26px; text-align:center; color:var(--muted); }
+  input[type=file] { display:none; }
+  canvas#plot { cursor:crosshair; }
+  canvas#tsplot, canvas#wvplot { width:100%; display:block; background:#fff; }
+  #ptStatus { color:var(--muted); font-size:13px; min-height:18px; }
+  .prow { display:grid; grid-template-columns:64px minmax(260px, 1fr) 310px; gap:12px; align-items:center; margin:2px 0; }
+  .pname { font-weight:600; text-align:right; }
+  .ptrack { position:relative; height:34px; }
+  .ptrack input[type=range] { position:absolute; left:0; right:0; top:2px; width:100%; margin:0; accent-color:var(--accent); cursor:pointer; }
+  .pticks { position:absolute; left:8px; right:8px; top:23px; height:5px; pointer-events:none; }
+  .pticks i { position:absolute; top:0; width:1px; height:5px; background:#9aa6b2; }
+  .pends { position:absolute; left:0; right:0; top:22px; font-size:10px; color:var(--muted); display:flex; justify-content:space-between; pointer-events:none; }
+  .pval { font-variant-numeric:tabular-nums; font-size:13px; }
+  .pval b { font-weight:600; }
+  #params { margin-top:8px; }
+  #runInfo { margin-top:4px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>QFP simulation grid · wave-train viewer</h1>
+  <span class="sub" id="dsname">No dataset loaded</span>
+</header>
+<main>
+  <div class="panel" id="openPanel">
+    <div class="row">
+      <label class="ctl"><span>runs to choose from</span><select id="batchSel" disabled></select></label>
+      <span class="hint" id="srcInfo">Runs are read by qfp_grid_view.py on this computer; nothing is uploaded.</span>
+    </div>
+    <div id="params"></div>
+    <div class="hint" id="runInfo">Move a slider and release it: the viewer opens the run nearest to the chosen value,
+      with the other three parameters as close as possible to the current run (log scales; marks under each slider: the runs).</div>
+  </div>
+
+  <div class="panel">
+    <div class="row">
+      <label class="ctl"><span>field</span><select id="field">
+        <option value="vx">v<sub>x</sub>: transverse velocity</option>
+        <option value="xi">ξ<sub>x</sub>: transverse displacement</option>
+        <option value="rho">ρ′/ρ<sub>e</sub>: density perturbation over the external density</option>
+        <option value="rhotot">ρ/ρ<sub>e</sub>: total density ρ<sub>0</sub> + ρ′ (ρ′ = 10 % of ρ<sub>0</sub> on the axis)</option>
+        <option value="bx">B<sub>x</sub>/B<sub>0</sub>: transverse magnetic field</option>
+        <option value="bz">B<sub>z</sub>/B<sub>0</sub>: longitudinal magnetic field</option>
+      </select></label>
+      <span style="width:12px"></span>
+      <label class="ctl"><span>colour scale</span><select id="norm">
+        <option value="frame">each frame normalised (as Fig. 2)</option>
+        <option value="run">fixed: maximum over the run</option>
+      </select></label>
+      <label class="ctl"><span>saturation</span><input type="number" id="sat" value="0.3" min="0.01" max="1" step="0.05"></label>
+      <label class="ctl"><span>|x|/w up to</span><input type="number" id="xmax" value="10" min="2" max="30" step="1"></label>
+      <label class="ctl"><span>z range</span><select id="zmode">
+        <option value="front">0 to the front (C_Ae t)</option>
+        <option value="full">full stored range</option>
+        <option value="custom">custom</option>
+      </select></label>
+      <label class="ctl"><span>(z − z<sub>0</sub>)/w from</span><input type="number" id="zmin" value="0" step="5" disabled></label>
+      <label class="ctl"><span>to</span><input type="number" id="zmax" value="100" step="5" disabled></label>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="row" style="margin-bottom:8px">
+      <button id="playBtn" disabled>▶ Play</button>
+      <button id="prevBtn" class="secondary" disabled>◀</button>
+      <button id="nextBtn" class="secondary" disabled>▶</button>
+      <input type="range" id="timeSlider" min="0" max="0" value="0" disabled>
+      <span class="tlabel" id="tlabel">t = –</span>
+      <label class="ctl"><span>speed</span><select id="fps">
+        <option value="5">5 frames/s</option><option value="10" selected>10 frames/s</option>
+        <option value="20">20 frames/s</option><option value="30">30 frames/s</option>
+      </select></label>
+    </div>
+    <div id="plotWrap"><canvas id="plot"></canvas></div>
+    <div id="status">Connecting to qfp_grid_view.py…</div>
+    <div id="info"></div>
+  </div>
+
+  <div class="panel">
+    <div class="row" style="margin-bottom:6px">
+      <strong style="font-weight:600">Time series and wavelet power at a point</strong>
+      <span class="hint">click on the map, or type the position:</span>
+      <label class="ctl"><span>x/w</span><input type="number" id="ptx" step="0.1" value="0.4"></label>
+      <label class="ctl"><span>(z − z<sub>0</sub>)/w</span><input type="number" id="ptz" step="1" value="40"></label>
+      <button id="ptBtn" class="secondary" disabled>Show</button>
+      <button id="ptClear" class="secondary" disabled>Hide</button>
+    </div>
+    <div id="ptStatus">No point chosen.</div>
+    <canvas id="tsplot"></canvas>
+    <canvas id="wvplot"></canvas>
+  </div>
+  <p class="hint">Impulsively generated fast sausage wave train. The files store v<sub>x</sub> and the displacement
+  ξ<sub>x</sub> = ∫v<sub>x</sub>dt; the other fields are computed here from ξ<sub>x</sub> (zero β, v<sub>z</sub> = 0):
+  ρ′/ρ<sub>e</sub> = −∂(ρ<sub>0</sub>ξ<sub>x</sub>)/∂x (ρ<sub>0</sub> in units of ρ<sub>e</sub>),
+  B<sub>x</sub>/B<sub>0</sub> = ∂ξ<sub>x</sub>/∂z,
+  B<sub>z</sub>/B<sub>0</sub> = −∂ξ<sub>x</sub>/∂x, with fourth-order differences on the stored grid (qfp_grid_read.py, in qfp_grid_view.py).
+  The stored half (x ≥ 0, z ≥ z<sub>0</sub>) is mirrored to −x using the symmetry of each field (v<sub>x</sub>, ξ<sub>x</sub>,
+  B<sub>x</sub> odd; ρ′/ρ<sub>e</sub>, B<sub>z</sub> even in x). The identical train travelling towards −z is not shown.
+  Dashed lines: slab boundaries x = ±w.
+  Total density ρ/ρ<sub>e</sub> = ρ<sub>0</sub> + ρ′: the runs are linear and their amplitude is arbitrary, so ρ′ is scaled in
+  each frame to make its largest value on the axis 10 % of ρ<sub>0</sub>; turbo colours on a scale fixed for each run:
+  ρ<sub>i</sub>(1 − 0.12) to ρ<sub>i</sub>(1 + 0.12) linearly on the top nine tenths of the colours, lower densities on the
+  bottom tenth, so that the unperturbed slab always has the same colour and the wave train inside it stands out; its time
+  series at a point is the relative perturbation ρ′/ρ<sub>0</sub>.
+  Wavelet: Morlet (ω<sub>0</sub> = 6) transform of Torrence &amp; Compo (1998) of the series sampled at the stored frames,
+  power normalised to its maximum, drawn as in Kolotkov et al. (2021): thin black contour at 1 % of the maximum,
+  cross-hatched outside the cone of influence. Keys: space = play/pause, ← → = step.</p>
+</main>
+
+<script>
+(function () {
+'use strict';
+const parseLUT = hex => { const L = new Uint8Array(768);
+  for (let i = 0; i < 256; i++) for (let c = 0; c < 3; c++) L[3*i+c] = parseInt(hex.substr(6*i+2*c, 2), 16); return L; };
+const LUT = parseLUT('05306106326407346708366a09386d0a3b700c3d730d3f760e41790f437b10457e114781124984134c87144e8a15508d1752901854931956961a58991b5a9c1c5c9f1d5fa21e61a51f63a82065ab2267ac2369ad246aae266caf276eb02870b12a71b22b73b32c75b42e77b52f79b5307ab6327cb7337eb83480b93681ba3783bb3885bc3a87bd3b88be3c8abe3e8cbf3f8ec0408fc14291c24393c34695c44997c54c99c64f9bc7529dc8569fc959a1ca5ca3cb5fa5cd62a7ce65a9cf68abd06bacd16eaed271b0d375b2d478b4d57bb6d67eb8d781bad884bcd987beda8ac0db8dc2dc90c4dd93c6de96c7df98c8e09bc9e09dcbe1a0cce2a2cde3a5cee3a7d0e4a9d1e5acd2e5aed3e6b1d5e7b3d6e8b6d7e8b8d8e9bbdaeabddbeac0dcebc2ddecc5dfecc7e0edcae1eecce2efcfe4efd1e5f0d2e6f0d4e6f1d5e7f1d7e8f1d8e9f1dae9f2dbeaf2ddebf2deebf2e0ecf3e1edf3e3edf3e4eef4e6eff4e7f0f4e9f0f4eaf1f5ecf2f5edf2f5eff3f5f0f4f6f2f5f6f3f5f6f5f6f7f6f7f7f7f6f6f7f5f4f8f4f2f8f3f0f8f2eff8f1edf9f0ebf9efe9f9eee7f9ede5f9ebe3faeae1fae9dffae8defae7dcfbe6dafbe5d8fbe4d6fbe3d4fce2d2fce0d0fcdfcffcdecdfdddcbfddcc9fddbc7fdd9c4fcd7c2fcd5bffcd3bcfbd0b9fbceb7fbccb4facab1fac8aff9c6acf9c4a9f9c2a7f8bfa4f8bda1f8bb9ef7b99cf7b799f7b596f6b394f6b191f6af8ef5ac8bf5aa89f5a886f4a683f3a481f2a17ff19e7df09c7bef9979ee9677ec9374eb9172ea8e70e98b6ee8896ce6866ae58368e48066e37e64e27b62e17860df765ede735cdd7059dc6e57db6b55da6853d86551d7634fd6604dd55d4cd35a4ad25849d05548cf5246ce4f45cc4c44cb4942c94741c84440c6413ec53e3dc43b3cc2383ac13639bf3338be3036bd2d35bb2a34ba2832b82531b72230b61f2eb41c2db3192cb1182bae172aab162aa81529a51429a213289f12289c1127991027960f27930e26900d268d0c258a0b25870a248409248108237f08237c07227906227605217304217003206d02206a011f67001f');                 // matplotlib RdBu_r, 256 colours (fields)
+const LUTP = parseLUT('fff5ebfff5ebfff5ebfff5eafff0e1ffecd8ffecd7ffecd7ffecd6ffe8d0ffe2c4ffe2c4ffe2c4ffe2c4ffe0bfffdab4ffd9b0ffd9b0ffd9b0ffd8aeffd0a0ffcd99ffcd99ffcd99ffcd99ffc991ffc485ffc485ffc485ffc384ffc07cffbc72ffbb71ffbb71ffbb71ffb96effb261ffb15effb15effb15effb05cffa94effa646ffa646ffa646ffa645ffa23eff9c32ff9c33ff9c33ff9c32ff982bff9320ff931fff931fff931fff911bff890dff890bff890bff890bff8709ff8304ff8000ff8000ff8000ff7f00ff7c00ff7500ff7500ff7500ff7500ff7100ff6b00ff6b00ff6b00ff6a00fe6900fa6400f96200f96200f96200f76000f45c00f15800f15800f15800f05800ed5300e94d00e94d00e94d00e84c00e64a00e24400e24400e24400e24400e04100db3c00da3a00da3a00da3a00d93900d53400d33100d33100d33100d33100cf2c00cc2700cc2700cc2700cc2700c92300c31c00c31c00c31c00c31c00c11a00bd1400bc1200bc1200bc1200bc1200b70b00b50900b50900b50900b50900b20600ad0000ad0000ad0000ac0000a90000a50000a50000a50000a50000a400009d00009d00009d00009d00009c00009800009600009600009600009500009300008f00008f00008f00008f00008d00008800008800008800008800008600008100007f00007f00007f00007e00007b00007800007800007800007700007400007100007100007100007000006d00006a00006900006900006900006600006300006100006100006100006000005c00005900005900005900005900005600005200005200005200005200004f00004c00004b00004b00004b00004900004500004400004400004400004400003e00003a00003b00003b00003b00003800003400003400003400003400003000002c00002c00002c00002c00002b00002600002500002500002500002400002000001c00001c00001c00001c00001900001500001500001500001500001200000e00000e00000e00000e00000c0000080000070000070000070000060000030000000000000000000000000000');          // colour table of the wavelet spectra of Kolotkov et al. (2021, Fig. 2), 256 colours
+const LUTT = parseLUT('30123b32154333184a341b51351e5836215f37246638276d392a733a2d793b2f803c32863d358b3e38913f3b973f3e9c4040a24143a74146ac4249b1424bb5434eba4451bf4454c34456c74559cb455ccf455ed34661d64664da4666dd4669e0466be3476ee64771e94773eb4776ee4778f0477bf2467df44680f64682f84685fa4687fb458afc458cfd448ffe4391fe4294ff4196ff4099ff3e9bfe3d9efe3ba0fd3aa3fc38a5fb37a8fa35abf833adf731aff52fb2f42eb4f22cb7f02ab9ee28bceb27bee925c0e723c3e422c5e220c7df1fc9dd1ecbda1ccdd81bd0d51ad2d21ad4d019d5cd18d7ca18d9c818dbc518ddc218dec018e0bd19e2bb19e3b91ae4b61ce6b41de7b21fe9af20eaac22ebaa25eca727eea42aefa12cf09e2ff19b32f29835f39438f4913cf58e3ff68a43f78746f8844af8804ef97d52fa7a55fa7659fb735dfc6f61fc6c65fd6969fd666dfe6271fe5f75fe5c79fe597dff5680ff5384ff5188ff4e8bff4b8fff4992ff4796fe4499fe429cfe409ffd3fa1fd3da4fc3ca7fc3aa9fb39acfb38affa37b1f936b4f836b7f735b9f635bcf534bef434c1f334c3f134c6f034c8ef34cbed34cdec34d0ea34d2e935d4e735d7e535d9e436dbe236dde037dfdf37e1dd37e3db38e5d938e7d739e9d539ebd339ecd13aeecf3aefcd3af1cb3af2c93af4c73af5c53af6c33af7c13af8be39f9bc39faba39fbb838fbb637fcb336fcb136fdae35fdac34fea933fea732fea431fea130fe9e2ffe9b2dfe992cfe962bfe932afe9029fd8d27fd8a26fc8725fc8423fb8122fb7e21fa7b1ff9781ef9751df8721cf76f1af66c19f56918f46617f36315f26014f15d13f05b12ef5811ed5510ec530feb500eea4e0de84b0ce7490ce5470be4450ae2430ae14109df3f08dd3d08dc3b07da3907d83706d63506d43305d23105d02f05ce2d04cc2b04ca2a04c82803c52603c32503c12302be2102bc2002b91e02b71d02b41b01b21a01af1801ac1701a91601a71401a41301a112019e10019b0f01980e01950d01920b018e0a018b09028808028507028106027e05027a0403');          // matplotlib turbo, 256 colours (total density)
+// total density, colour scale fixed for each run: rho_i (1 - TOT_W A) to rho_i (1 + TOT_W A) linearly on the top 1 - TOT_C
+// of the colours (A = the axis amplitude, 10 %), 0 to rho_i (1 - TOT_W A) on the bottom TOT_C; the unperturbed interior
+// rho_i is then always the same colour (the middle of the upper part), and the wave train inside the slab gets most colours
+const TOT_W = 1.2, TOT_C = 0.1;
+const totRange = R => [R.rho0[0] * (1 - TOT_W * R.axisAmp), R.rho0[0] * (1 + TOT_W * R.axisAmp)];
+const totColour = (v, lo, hi) => { const c = v < lo ? TOT_C * v / lo : TOT_C + (1 - TOT_C) * (v - lo) / (hi - lo);
+  return c < 0 ? 0 : c > 1 ? 1 : c; };
+// fields: v_x and xi_x stored; the others derived from xi_x by qfp_grid_view.py (qfp_grid_read.derive)
+const FIELD = { vx:     { stored: true,  odd: true,  name: 'vₓ' },
+                xi:     { stored: true,  odd: true,  name: 'ξₓ' },
+                rho:    { stored: false, odd: false, name: 'ρ′/ρₑ' },
+                rhotot: { stored: false, odd: false, name: 'ρ/ρₑ', total: true },
+                bx:     { stored: false, odd: true,  name: 'B_x/B₀' },
+                bz:     { stored: false, odd: false, name: 'B_z/B₀' } };
+const $ = id => document.getElementById(id);
+const S = { cat: null, batch: 0, run: null, frame: 0, playing: false, timer: null,
+            cache: new Map(), cacheBytes: 0, inflight: new Map(), loading: false, point: null, pt: null, map: null };
+
+function status(msg, err) { const s = $('status'); s.textContent = msg; s.className = err ? 'err' : ''; }
+
+// ---------------------------------------------------------------- catalogue, runs and frames (from qfp_grid_view.py)
+async function getJSON(url) {
+  const r = await fetch(url); if (!r.ok) throw new Error(await r.text()); return r.json();
+}
+async function getF32(url) {
+  const r = await fetch(url); if (!r.ok) throw new Error(await r.text()); return new Float32Array(await r.arrayBuffer());
+}
+async function start() {
+  try { S.cat = await getJSON('/api/catalogue'); }
+  catch (err) { status('Could not reach qfp_grid_view.py (start it again, then reload this page): ' + (err.message || err), true); return; }
+  const nr = S.cat.batches.reduce((a, b) => a + b.runs.length, 0);
+  $('dsname').textContent = `${S.cat.source.split('/').pop()} · ${S.cat.batches.length} batch${S.cat.batches.length > 1 ? 'es' : ''} · ${nr} runs`;
+  const bs = $('batchSel'); bs.innerHTML = '';
+  const all = S.cat.batches.flatMap(b => b.runs);
+  const opts = (S.cat.batches.length > 1 ? [[`all ${S.cat.batches.length} batches (${all.length} runs)`, all]] : [])
+    .concat(S.cat.batches.map(b => [`${b.name} (${b.runs.length} runs)`, b.runs]));
+  S.scopes = opts.map(o => o[1]);
+  opts.forEach((o, i) => { const e = document.createElement('option'); e.value = i; e.textContent = o[0]; bs.appendChild(e); });
+  bs.disabled = opts.length < 2;
+  $('srcInfo').textContent = `Source: ${S.cat.source}. Runs are read by qfp_grid_view.py on this computer; nothing is uploaded.`;
+  S.ranges = S.cat.ranges;
+  buildParams();
+  setScope(0);
+  selectRun(S.scope[0]);
+}
+
+// ---------------------------------------------------------------- parameter sliders (log scales over the design ranges)
+const PARAMS = [['rho_ratio', 'ρ<sub>i</sub>/ρ<sub>e</sub>'], ['p', 'p'], ['w_x', 'w<sub>x</sub>/w'], ['w_z', 'w<sub>z</sub>/w']];
+const NSTEP = 1000, fmt = v => +(+v).toPrecision(3);
+const u2v = (k, u) => { const [a, b] = S.ranges[k]; return a * Math.pow(b / a, u); };
+const v2u = (k, v) => { const [a, b] = S.ranges[k]; return Math.log(v / a) / Math.log(b / a); };
+function buildParams() {
+  const box = $('params'); box.innerHTML = '';
+  for (const [k, label] of PARAMS) {
+    const row = document.createElement('div'); row.className = 'prow';
+    const [a, b] = S.ranges[k];
+    row.innerHTML = `<span class="pname">${label}</span><div class="ptrack"><input type="range" id="sl_${k}" min="0" max="${NSTEP}" step="1" value="0" disabled>` +
+      `<div class="pticks" id="tk_${k}"></div><div class="pends"><span>${fmt(a)}</span><span>${fmt(b)}</span></div></div>` +
+      `<span class="pval" id="pv_${k}">–</span>`;
+    box.appendChild(row);
+    const sl = row.querySelector('input');
+    sl.addEventListener('input', () => preview(k));
+    sl.addEventListener('change', () => pick(k));
+  }
+}
+function setScope(i) {
+  S.scopeIndex = i; S.scope = S.scopes[i]; $('batchSel').value = i;
+  for (const [k] of PARAMS) {                                     // marks: the runs' values (up to 600 runs)
+    const tk = $('tk_' + k); tk.innerHTML = '';
+    if (S.scope.length <= 600) for (const r of S.scope) {
+      const m = document.createElement('i'); m.style.left = (100 * v2u(k, r[k])).toFixed(2) + '%'; tk.appendChild(m);
+    }
+  }
+}
+function sliderTargets() { const t = {}; for (const [k] of PARAMS) t[k] = u2v(k, +$('sl_' + k).value / NSTEP); return t; }
+function nearestRun(t, moved) {               // log distance, scaled by each range; the moved parameter weighs 16x
+  let best = null, bd = Infinity;
+  for (const r of S.scope) {
+    let d = 0;
+    for (const [k] of PARAMS) { const [a, b] = S.ranges[k], x = Math.log(r[k] / t[k]) / Math.log(b / a); d += (k === moved ? 16 : 1) * x * x; }
+    if (d < bd) { bd = d; best = r; }
+  }
+  return best;
+}
+function showValues(run, moved, target) {      // moved: while dragging, the run that releasing would open
+  for (const [k] of PARAMS)
+    $('pv_' + k).innerHTML = moved === undefined ? `<b>${fmt(run[k])}</b>` :
+      k === moved ? `chosen ${fmt(target)} → nearest available <b>${fmt(run[k])}</b>` : `with <b>${fmt(run[k])}</b>`;
+}
+function snapSliders(run) {
+  for (const [k] of PARAMS) { $('sl_' + k).value = Math.round(NSTEP * v2u(k, run[k])); $('sl_' + k).disabled = false; }
+  showValues(run);
+  $('runInfo').textContent = `Showing the simulation ${run.file.replace('runs/', '')}` +
+    (run.batch ? `, stored in the batch file ${run.batch}` : '') +
+    (run.sobol_index == null ? '' : run.in_batch == null ? ` (run ${run.sobol_index} of the whole grid)`
+      : ` (run ${run.in_batch} of its batch, ${run.sobol_index} of the whole grid)`) +
+    `. The sliders choose among ${S.scope.length} simulations.`;
+}
+function preview(k) {
+  if (!S.run) return;
+  const t = sliderTargets(), r = nearestRun(t, k);
+  showValues(r, k, t[k]);
+  $('runInfo').textContent = r === S.run.meta ? 'Nearest available: the simulation already shown.' :
+    `Release to open the simulation ${r.file.replace('runs/', '')}` + (r.batch ? ` (in ${r.batch})` : '') + '.';
+}
+function pick(k) {
+  if (!S.run) return;
+  if (S.loading) { snapSliders(S.run.meta); return; }
+  const r = nearestRun(sliderTargets(), k);
+  if (r === S.run.meta) { snapSliders(r); return; }
+  selectRun(r);
+}
+$('batchSel').onchange = () => {
+  if (S.loading) { $('batchSel').value = S.scopeIndex; return; }
+  setScope(+$('batchSel').value);
+  if (S.run && !S.scope.includes(S.run.meta)) {                   // open the run of the new scope nearest to the current one
+    const t = {}; for (const [k] of PARAMS) t[k] = S.run.meta[k];
+    selectRun(nearestRun(t, null));
+  } else if (S.run) snapSliders(S.run.meta);
+};
+
+async function selectRun(run) {
+  if (!S.cat || S.loading || !run) return;
+  const keepT = S.run ? S.run.t[S.frame] : 0;
+  stop(); S.loading = true;
+  status(`Reading ${run.file}${run.bytes ? ` (${(run.bytes / 1e6).toFixed(1)} MB)` : ''}…`);
+  try {
+    const M = await getJSON(`/api/run?id=${run.id}`);
+    S.cache.clear(); S.cacheBytes = 0; S.inflight.clear();
+    const x = Float64Array.from(M.x), z = Float64Array.from(M.z), t = Float64Array.from(M.t), A = M.attrs;
+    S.run = { meta: run, id: run.id, x, z, t, nx: x.length, nz: z.length, runMax: M.runMax, rho0: Float64Array.from(M.rho0),
+              axisAmp: Number(M.axisAmplitude ?? 0.1),
+              hx: x[1] - x[0], hz: z[1] - z[0], cae: Number(A.C_Ae), Lz: Number(A.Lz), courant: Number(A.courant), dt: Number(A.dt) };
+    S.pt = null;
+    $('timeSlider').max = t.length - 1; $('timeSlider').disabled = false;
+    for (const id of ['playBtn', 'prevBtn', 'nextBtn', 'ptBtn', 'ptClear']) $(id).disabled = false;
+    let i = 0; for (let j = 0; j < t.length; j++) if (Math.abs(t[j] - keepT) < Math.abs(t[i] - keepT)) i = j;
+    $('xmax').max = Math.floor(x[x.length - 1]);
+    $('info').textContent = `${run.file}${M.batch ? ' in ' + M.batch : ''}  ·  ρi/ρe = ${A.rho_ratio}, p = ${A.p}, wx = ${A.w_x} w, wz = ${A.w_z} w  ·  ` +
+      `C_Ae = ${S.run.cae.toFixed(3)} C_Ai  ·  domain x ≤ ${Number(A.Lx).toFixed(1)} w, z − z0 ≤ ${S.run.Lz.toFixed(1)} w  ·  ` +
+      `dx = ${+Number(A.dx).toFixed(4)}, dz = ${+Number(A.dz).toFixed(4)}, dt = ${A.dt}, Courant ${S.run.courant.toFixed(2)}, order ${A.order}` +
+      `  ·  window x ≤ ${x[x.length-1].toFixed(0)} w, ${t.length} frames every ${+Number(A.dt_window).toFixed(4)}` +
+      `  ·  opened in ${M.load_s.toFixed(1)} s`;
+    S.loading = false;
+    snapSliders(run);
+    status('');
+    setFrame(i);
+    if (S.point) choosePoint(S.point.x, S.point.z);
+  } catch (err) { S.loading = false; if (S.run) snapSliders(S.run.meta); status('Could not read the run: ' + (err.message || err), true); console.error(err); }
+}
+
+function field() { return $('field').value; }
+function cachedFrame(i, f = field()) { return S.cache.get(f + ':' + i); }
+function requestFrame(i, f = field()) {
+  const key = f + ':' + i, id = S.run.id;
+  if (S.cache.has(key)) return Promise.resolve(S.cache.get(key));
+  if (S.inflight.has(key)) return S.inflight.get(key);
+  const p = getF32(`/api/frame?id=${id}&f=${f}&i=${i}`).then(arr => {
+    S.inflight.delete(key);
+    if (!S.run || S.run.id !== id) return arr;                     // another run was opened meanwhile
+    S.cache.set(key, arr); S.cacheBytes += arr.byteLength;
+    while (S.cacheBytes > 400e6 && S.cache.size > 1) {             // keep at most ~400 MB of frames
+      const k = S.cache.keys().next().value; S.cacheBytes -= S.cache.get(k).byteLength; S.cache.delete(k);
+    }
+    return arr;
+  }, err => { S.inflight.delete(key); throw err; });
+  S.inflight.set(key, p);
+  return p;
+}
+function prefetch(i, n = 3) {
+  if (!S.run) return;
+  for (let q = 1; q <= n; q++) { const j = (i + q) % S.run.t.length; requestFrame(j).catch(() => {}); }
+}
+
+// ---------------------------------------------------------------- playback
+function setFrame(i) {
+  if (!S.run) return;
+  S.frame = Math.max(0, Math.min(S.run.t.length - 1, i));
+  $('timeSlider').value = S.frame;
+  $('tlabel').textContent = `t = ${S.run.t[S.frame].toFixed(1)} w/C_Ai`;
+  draw();
+  drawPoint();
+}
+function stop() { S.playing = false; clearTimeout(S.timer); $('playBtn').textContent = '▶ Play'; }
+async function tick() {
+  if (!S.playing) return;
+  const t0 = performance.now(), next = S.frame >= S.run.t.length - 1 ? 0 : S.frame + 1;
+  try { await requestFrame(next); } catch (err) { stop(); status('Could not read a frame: ' + (err.message || err), true); return; }
+  if (!S.playing) return;
+  setFrame(next);
+  prefetch(next);
+  const wait = Math.max(0, 1000 / parseFloat($('fps').value) - (performance.now() - t0));
+  S.timer = setTimeout(tick, wait);
+}
+$('playBtn').onclick = () => { if (S.playing) stop(); else { S.playing = true; $('playBtn').textContent = '❚❚ Pause'; tick(); } };
+$('prevBtn').onclick = () => { stop(); setFrame(S.frame - 1); };
+$('nextBtn').onclick = () => { stop(); setFrame(S.frame + 1); };
+$('timeSlider').oninput = e => { stop(); setFrame(parseInt(e.target.value)); };
+document.addEventListener('keydown', e => {
+  if (!S.run || ['INPUT', 'SELECT'].includes(document.activeElement.tagName) && document.activeElement.type !== 'range') return;
+  if (e.code === 'Space') { e.preventDefault(); $('playBtn').click(); }
+  if (e.code === 'ArrowRight') { e.preventDefault(); $('nextBtn').click(); }
+  if (e.code === 'ArrowLeft') { e.preventDefault(); $('prevBtn').click(); }
+});
+for (const id of ['norm', 'sat', 'xmax', 'zmin', 'zmax']) $(id).addEventListener('input', () => draw());
+$('zmode').onchange = () => {
+  const custom = $('zmode').value === 'custom';
+  $('zmin').disabled = $('zmax').disabled = !custom;
+  if (custom && S.run) { const [a, b] = zRange(); $('zmin').value = Math.round(a); $('zmax').value = Math.round(b); }
+  draw();
+};
+window.addEventListener('resize', () => { draw(); if (S.pt) { S.pt.img = null; } drawPoint(); });
+function totalControls() { const tot = !!FIELD[field()].total; $('norm').disabled = $('sat').disabled = tot; }
+$('field').onchange = () => { totalControls(); draw(); if (S.point) choosePoint(S.point.x, S.point.z); };
+
+// ---------------------------------------------------------------- drawing
+function zRange() {
+  const R = S.run, zEnd = R.z[R.nz - 1], mode = $('zmode').value;
+  if (mode === 'full') return [0, zEnd];
+  if (mode === 'custom') {
+    let a = parseFloat($('zmin').value), b = parseFloat($('zmax').value);
+    if (!(b > a)) b = a + 10; return [Math.max(0, a), Math.min(zEnd, b)];
+  }
+  return [0, Math.min(zEnd, Math.max(30, R.cae * R.t[S.frame] + 10))];
+}
+function niceTicks(a, b, n) {
+  const span = b - a, raw = span / n, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => span / s <= n) || 10 * mag;
+  const out = []; for (let v = Math.ceil(a / step) * step; v <= b + 1e-9; v += step) out.push(+v.toFixed(10));
+  return out;
+}
+
+function draw() {
+  if (S.run && !cachedFrame(S.frame)) {                       // keep the old picture until the frame has arrived
+    const i = S.frame, f0 = field();
+    requestFrame(i, f0).then(() => { if (S.frame === i && field() === f0) draw(); },
+                         err => status('Could not read a frame: ' + (err.message || err), true));
+    return;
+  }
+  const cv = $('plot'), wrap = $('plotWrap');
+  const W = wrap.clientWidth, H = Math.max(260, Math.min(460, Math.round(W * 0.32)));
+  const dpr = window.devicePixelRatio || 1;
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); cv.style.height = H + 'px';
+  const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
+  if (!S.run) return;
+  const R = S.run, ml = 58, mr = 92, mt = 10, mb = 44, pw = W - ml - mr, ph = H - mt - mb;
+  const xmax = Math.min(parseFloat($('xmax').value) || 10, R.x[R.nx - 1]);
+  const [z0, z1] = zRange();
+  // index ranges in the stored grid
+  const dz = R.z[1] - R.z[0], dx = R.x[1] - R.x[0];
+  const k0 = Math.max(0, Math.floor(z0 / dz)), k1 = Math.min(R.nz - 1, Math.ceil(z1 / dz));
+  const jm = Math.min(R.nx - 1, Math.round(xmax / dx));
+  const f = cachedFrame(S.frame), nz = R.nz, tot = !!FIELD[field()].total;
+  // normalisation: maximum over the displayed region (as in the paper) or over the whole run;
+  // the total density has a scale fixed for the run instead
+  let m = 0;
+  const [tlo, thi] = tot ? totRange(R) : [0, 1];
+  if (!tot && $('norm').value === 'frame') {
+    for (let j = 0; j <= jm; j++) { const o = j * nz; for (let k = k0; k <= k1; k++) { const a = Math.abs(f[o + k]); if (a > m) m = a; } }
+  } else if (!tot) m = R.runMax[field()];
+  const sat = Math.max(1e-3, parseFloat($('sat').value) || 0.3), s = (m > 0 ? m : 1) * sat;
+  // image: columns = z (k0..k1), rows = x from +xmax (top) to -xmax (bottom); v_x(-x) = -v_x(x), rho'(-x) = rho'(x)
+  const odd = FIELD[field()].odd;
+  const ncol = k1 - k0 + 1, nrow = 2 * jm + 1;
+  const img = new ImageData(ncol, nrow), d = img.data;
+  for (let r = 0; r < nrow; r++) {
+    const j = jm - r, sign = (j >= 0 || !odd) ? 1 : -1, o = Math.abs(j) * nz;
+    for (let c = 0; c < ncol; c++) {
+      const p = 4 * (r * ncol + c);
+      if (tot) {
+        const li = Math.round(totColour(f[o + k0 + c], tlo, thi) * 255) * 3;
+        d[p] = LUTT[li]; d[p + 1] = LUTT[li + 1]; d[p + 2] = LUTT[li + 2]; d[p + 3] = 255; continue;
+      }
+      let u = sign * f[o + k0 + c] / s; u = u < -1 ? -1 : u > 1 ? 1 : u;
+      const li = Math.min(255, Math.max(0, Math.round((u + 1) * 127.5))) * 3;
+      d[p] = LUT[li]; d[p + 1] = LUT[li + 1]; d[p + 2] = LUT[li + 2]; d[p + 3] = 255;
+    }
+  }
+  const off = document.createElement('canvas'); off.width = ncol; off.height = nrow; off.getContext('2d').putImageData(img, 0, 0);
+  // map data coordinates to the plot area (cell-centred pixels)
+  const zl = R.z[k0] - dz / 2, zr = R.z[k1] + dz / 2, xt = jm * dx + dx / 2, xb = -xt;
+  const X = zz => ml + (zz - z0) / (z1 - z0) * pw, Y = xx => mt + (xmax - xx) / (2 * xmax) * ph;
+  g.save(); g.beginPath(); g.rect(ml, mt, pw, ph); g.clip();
+  g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+  g.drawImage(off, X(zl), Y(xt), X(zr) - X(zl), Y(xb) - Y(xt));
+  g.strokeStyle = '#000'; g.lineWidth = 0.8; g.setLineDash([5, 4]);
+  if (!tot) for (const xb_ of [1, -1]) { g.beginPath(); g.moveTo(ml, Y(xb_)); g.lineTo(ml + pw, Y(xb_)); g.stroke(); }
+  if (S.point && S.point.z >= z0 && S.point.z <= z1 && Math.abs(S.point.x) <= xmax) {     // chosen point
+    g.setLineDash([]); g.lineWidth = 1.5;
+    g.beginPath(); g.arc(X(S.point.z), Y(S.point.x), 5, 0, 2 * Math.PI); g.fillStyle = '#fff'; g.fill(); g.strokeStyle = '#000'; g.stroke();
+  }
+  g.restore(); g.setLineDash([]);
+  S.map = { ml, mt, pw, ph, z0, z1, xmax };
+  // axes, ticks, labels
+  g.strokeStyle = '#000'; g.lineWidth = 1; g.strokeRect(ml + 0.5, mt + 0.5, pw - 1, ph - 1);
+  g.fillStyle = '#000'; g.font = '12px system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'top';
+  for (const v of niceTicks(z0, z1, Math.max(4, Math.floor(pw / 90)))) {
+    const px = X(v); g.beginPath(); g.moveTo(px, mt + ph); g.lineTo(px, mt + ph + 4); g.stroke(); g.fillText(String(v), px, mt + ph + 6);
+  }
+  g.textAlign = 'right'; g.textBaseline = 'middle';
+  for (const v of niceTicks(-xmax, xmax, 6)) {
+    const py = Y(v); g.beginPath(); g.moveTo(ml - 4, py); g.lineTo(ml, py); g.stroke(); g.fillText(String(v), ml - 6, py);
+  }
+  g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.font = '13px system-ui,sans-serif';
+  g.fillText('(z − z₀)/w', ml + pw / 2, H - 6);
+  g.save(); g.translate(16, mt + ph / 2); g.rotate(-Math.PI / 2); g.fillText('x/w', 0, 0); g.restore();
+  g.textAlign = 'left'; g.font = '13px system-ui,sans-serif'; g.fillStyle = 'rgba(255,255,255,0.85)';
+  const lab = `t = ${R.t[S.frame].toFixed(1)} w/C_Ai`; const tw = g.measureText(lab).width;
+  g.fillRect(ml + 6, mt + 6, tw + 10, 20); g.fillStyle = '#000'; g.fillText(lab, ml + 11, mt + 21);
+  // colour bar
+  const cx = ml + pw + 16, cw = 14;
+  const CB = tot ? LUTT : LUT;
+  for (let i = 0; i < ph; i++) { const li = Math.round((1 - i / (ph - 1)) * 255) * 3; g.fillStyle = `rgb(${CB[li]},${CB[li+1]},${CB[li+2]})`; g.fillRect(cx, mt + i, cw, 1.5); }
+  g.strokeStyle = '#000'; g.strokeRect(cx + 0.5, mt + 0.5, cw, ph - 1);
+  g.fillStyle = '#000'; g.font = '11px system-ui,sans-serif'; g.textAlign = 'left'; g.textBaseline = 'middle';
+  if (tot) {                                                   // ticks at the values of the two-part colour scale
+    const ri = R.rho0[0], A = R.axisAmp;
+    for (const v of [0, ri * (1 - A), ri * (1 - A / 2), ri, ri * (1 + A / 2), ri * (1 + A)]) {
+      const py = mt + (1 - totColour(v, tlo, thi)) * (ph - 1);
+      g.beginPath(); g.moveTo(cx + cw, py); g.lineTo(cx + cw + 3, py); g.stroke();
+      g.fillText(v === 0 ? '0' : v.toPrecision(3), cx + cw + 5, py);
+    }
+    g.save(); g.translate(cx + cw + 50, mt + ph / 2); g.rotate(-Math.PI / 2); g.textAlign = 'center'; g.font = '12px system-ui,sans-serif';
+    g.fillText('ρ/ρₑ = (ρ₀ + ρ′)/ρₑ', 0, 0); g.restore();
+    return;
+  }
+  const frameNorm = $('norm').value === 'frame';
+  for (const u of [-1, -0.5, 0, 0.5, 1]) {
+    const py = mt + (1 - (u + 1) / 2) * (ph - 1);
+    g.beginPath(); g.moveTo(cx + cw, py); g.lineTo(cx + cw + 3, py); g.stroke();
+    g.fillText((u * sat).toFixed(2).replace(/\.?0+$/, '') || '0', cx + cw + 5, py);
+  }
+  g.save(); g.translate(cx + cw + 44, mt + ph / 2); g.rotate(-Math.PI / 2); g.textAlign = 'center'; g.font = '12px system-ui,sans-serif';
+  const fn = FIELD[field()].name;
+  g.fillText(frameNorm ? `${fn} / max|${fn}| (displayed)` : `${fn} / max|${fn}| (whole run)`, 0, 0); g.restore();
+}
+
+// ---------------------------------------------------------------- point: time series and wavelet power
+$('plot').addEventListener('click', e => {
+  if (!S.run || !S.map) return;
+  const r = $('plot').getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top, M = S.map;
+  if (px < M.ml || px > M.ml + M.pw || py < M.mt || py > M.mt + M.ph) return;
+  choosePoint(M.xmax - (py - M.mt) / M.ph * 2 * M.xmax, M.z0 + (px - M.ml) / M.pw * (M.z1 - M.z0));
+});
+$('ptBtn').onclick = () => choosePoint(parseFloat($('ptx').value), parseFloat($('ptz').value));
+for (const id of ['ptx', 'ptz']) $(id).addEventListener('keydown', e => { if (e.key === 'Enter') $('ptBtn').click(); });
+$('ptClear').onclick = () => { S.point = null; S.pt = null; $('ptStatus').textContent = 'No point chosen.'; draw(); drawPoint(); };
+
+function nearest(arr, v) { let b = 0; for (let i = 1; i < arr.length; i++) if (Math.abs(arr[i] - v) < Math.abs(arr[b] - v)) b = i; return b; }
+
+function choosePoint(xv, zv) {
+  if (!S.run || !isFinite(xv) || !isFinite(zv)) return;
+  const R = S.run, j = nearest(R.x, Math.abs(xv)), k = nearest(R.z, zv);
+  const sgn = xv < 0 ? -1 : 1, f = field();
+  S.point = { x: sgn * R.x[j], z: R.z[k] };
+  $('ptx').value = +S.point.x.toFixed(3); $('ptz').value = +S.point.z.toFixed(3);
+  $('ptStatus').textContent = 'Reading the time series…';
+  (async () => {
+    try {
+      const t0 = performance.now();
+      const raw = await getF32(`/api/series?id=${R.id}&f=${f}&j=${j}&k=${k}`);
+      if (S.run !== R) return;
+      const y = Float64Array.from(raw, v => (FIELD[f].odd ? sgn : 1) * v);
+      const dt = R.t[1] - R.t[0];
+      const pmin = 2 * dt, pmax = Math.min(32, (R.t[R.t.length - 1] - R.t[0]) / 2), np_ = 90;
+      const periods = Float64Array.from({ length: np_ }, (_, i) => pmin * Math.pow(pmax / pmin, i / (np_ - 1)));
+      const W = wavelet(y, dt, periods);
+      const up = 8, ts = Float64Array.from({ length: (y.length - 1) * up + 1 }, (_, i) => R.t[0] + i * dt / up);
+      S.pt = { f, y, ts, ys: sincInterp(y, R.t[0], dt, ts, 6), periods, ...W, img: null };
+      $('ptStatus').textContent = `${FIELD[f].total ? 'ρ′/ρ₀ (perturbation of the total density)' : FIELD[f].name} at x = ${S.point.x.toFixed(2)} w, z − z0 = ${S.point.z.toFixed(2)} w ` +
+        `(nearest stored point${FIELD[f].stored ? '' : '; computed from ξₓ'}); dots: stored frames every ${+dt.toFixed(4)} w/C_Ai, line: band-limited interpolation between them; ` +
+        `read and analysed in ${((performance.now() - t0) / 1000).toFixed(1)} s`;
+    } catch (err) { S.pt = null; $('ptStatus').textContent = 'Could not read the series: ' + (err.message || err); console.error(err); }
+    draw(); drawPoint();
+  })();
+}
+
+// band-limited (windowed-sinc, Lanczos a) interpolation of samples y at t0 + i dt, for drawing the series between frames
+function sincInterp(y, t0, dt, ts, a) {
+  const sinc = u => u === 0 ? 1 : Math.sin(Math.PI * u) / (Math.PI * u), out = new Float64Array(ts.length);
+  for (let q = 0; q < ts.length; q++) {
+    const u = (ts[q] - t0) / dt, i0 = Math.ceil(u - a), i1 = Math.floor(u + a);
+    let v = 0;
+    for (let i = Math.max(0, i0); i <= Math.min(y.length - 1, i1); i++) { const d = u - i; if (Math.abs(d) < a) v += y[i] * sinc(d) * sinc(d / a); }
+    out[q] = v;
+  }
+  return out;
+}
+
+// line segments of the contour v = lev of a grid v[row][col] (marching squares); coordinates in (col, row) index units
+function contourSegments(v, lev) {
+  const nr = v.length, nc = v[0].length, seg = [];
+  const lerp = (a, b) => (lev - a) / (b - a);
+  for (let r = 0; r < nr - 1; r++) for (let c = 0; c < nc - 1; c++) {
+    const a = v[r][c], b = v[r][c + 1], d = v[r + 1][c + 1], e = v[r + 1][c];          // corners: tl, tr, br, bl
+    const k = (a > lev ? 8 : 0) | (b > lev ? 4 : 0) | (d > lev ? 2 : 0) | (e > lev ? 1 : 0);
+    if (k === 0 || k === 15) continue;
+    const T = [c + lerp(a, b), r], Rr = [c + 1, r + lerp(b, d)], B = [c + lerp(e, d), r + 1], L = [c, r + lerp(a, e)];
+    const add = (p, q) => seg.push([p[0], p[1], q[0], q[1]]);
+    switch (k) {
+      case 1: case 14: add(L, B); break;
+      case 2: case 13: add(B, Rr); break;
+      case 3: case 12: add(L, Rr); break;
+      case 4: case 11: add(T, Rr); break;
+      case 5: add(L, T); add(B, Rr); break;
+      case 6: case 9: add(T, B); break;
+      case 7: case 8: add(L, T); break;
+      case 10: add(T, Rr); add(L, B); break;
+    }
+  }
+  return seg;
+}
+
+// radix-2 complex FFT in place (inverse divides by n), n a power of 2
+function fft(re, im, inverse) {
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++) {
+    let bit = n >> 1; for (; j & bit; bit >>= 1) j ^= bit; j ^= bit;
+    if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; }
+  }
+  for (let len = 2; len <= n; len <<= 1) {
+    const ang = 2 * Math.PI / len * (inverse ? 1 : -1), wr = Math.cos(ang), wi = Math.sin(ang);
+    for (let i = 0; i < n; i += len) {
+      let cr = 1, ci = 0;
+      for (let k = 0; k < len / 2; k++) {
+        const a = i + k, b = a + len / 2, xr = re[b] * cr - im[b] * ci, xi = re[b] * ci + im[b] * cr;
+        re[b] = re[a] - xr; im[b] = im[a] - xi; re[a] += xr; im[a] += xi;
+        const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t;
+      }
+    }
+  }
+  if (inverse) for (let i = 0; i < n; i++) { re[i] /= n; im[i] /= n; }
+}
+
+// Morlet wavelet transform as in Torrence & Compo's waveletFunctions.py (pad = 1, param = 6, given periods);
+// returns power |W|^2 dt (periods x times) and the cone of influence (in period units)
+function wavelet(y, dt, periods) {
+  const n1 = y.length, k0 = 6, mean = y.reduce((a, b) => a + b, 0) / n1;
+  const base2 = Math.trunc(Math.log2(n1) + 0.4999), n = Math.pow(2, base2 + 1);
+  const fre = new Float64Array(n), fim = new Float64Array(n);
+  for (let i = 0; i < n1; i++) fre[i] = y[i] - mean;
+  fft(fre, fim, false);
+  const kk = Float64Array.from({ length: n }, (_, i) => (i <= n / 2 ? i : -(n - i)) * 2 * Math.PI / (n * dt));
+  const ff = 4 * Math.PI / (k0 + Math.sqrt(2 + k0 * k0));
+  const power = new Array(periods.length);
+  for (let a = 0; a < periods.length; a++) {
+    const s = periods[a] / ff, norm = Math.sqrt(2 * Math.PI * s / dt) * Math.pow(Math.PI, -0.25);
+    const re = new Float64Array(n), im = new Float64Array(n);
+    for (let i = 0; i < n; i++) if (kk[i] > 0) {
+      const d = norm * Math.exp(-((s * kk[i] - k0) ** 2) / 2); re[i] = fre[i] * d; im[i] = fim[i] * d;
+    }
+    fft(re, im, true);
+    const p = new Float64Array(n1); for (let i = 0; i < n1; i++) p[i] = (re[i] * re[i] + im[i] * im[i]) * dt;
+    power[a] = p;
+  }
+  const h = Math.trunc((n1 + 1) / 2), c = [1e-5];
+  for (let i = 0; i < h - 1; i++) c.push(i);
+  for (let i = Math.trunc(n1 / 2) - 2; i >= 0; i--) c.push(i);
+  c.push(1e-5);
+  const coi = Float64Array.from(c, v => v * dt * ff / Math.sqrt(2));
+  return { power, coi };
+}
+window.QFPwavelet = wavelet; window.QFPsinc = sincInterp; window.QFPcontour = contourSegments;   // exposed for testing
+window.QFPframe = (f, i) => requestFrame(i, f).then(a => Array.from(a));
+
+function axesFrame(g, ml, mt, pw, ph) { g.strokeStyle = '#000'; g.lineWidth = 1; g.strokeRect(ml + 0.5, mt + 0.5, pw - 1, ph - 1); }
+
+function drawPoint() {
+  for (const [id, h] of [['tsplot', 150], ['wvplot', 280]]) {
+    const cv = $(id), W = $('plotWrap').clientWidth, dpr = window.devicePixelRatio || 1;
+    cv.style.display = S.pt ? 'block' : 'none';
+    if (!S.pt || !S.run) continue;
+    cv.width = Math.round(W * dpr); cv.height = Math.round(h * dpr); cv.style.height = h + 'px';
+    const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = '#fff'; g.fillRect(0, 0, W, h);
+    const R = S.run, P = S.pt, ml = 58, mr = 92, mt = 8, mb = id === 'tsplot' ? 22 : 40, pw = W - ml - mr, ph = h - mt - mb;
+    const ta = R.t[0], tb = R.t[R.t.length - 1], X = tt => ml + (tt - ta) / (tb - ta) * pw;
+    g.font = '12px system-ui,sans-serif'; g.fillStyle = '#000'; g.strokeStyle = '#000';
+    if (id === 'tsplot') {
+      let m = 0; for (const v of P.ys) m = Math.max(m, Math.abs(v)); m = m || 1;
+      const Y = v => mt + ph / 2 - v / m * (ph / 2 - 4);
+      g.strokeStyle = '#bbb'; g.lineWidth = 0.6; g.beginPath(); g.moveTo(ml, Y(0)); g.lineTo(ml + pw, Y(0)); g.stroke();
+      g.strokeStyle = '#000'; g.lineWidth = 1.1; g.beginPath();                    // band-limited curve through the samples
+      P.ys.forEach((v, i) => { const px = X(P.ts[i]), py = Y(v); i ? g.lineTo(px, py) : g.moveTo(px, py); }); g.stroke();
+      g.fillStyle = '#d55e00';                                                      // the stored samples
+      if (pw / P.y.length > 2.5) P.y.forEach((v, i) => { g.beginPath(); g.arc(X(R.t[i]), Y(v), 1.8, 0, 2 * Math.PI); g.fill(); });
+      g.fillStyle = '#000';
+      g.textAlign = 'right'; g.textBaseline = 'middle';
+      for (const u of [-1, 0, 1]) { g.beginPath(); g.moveTo(ml - 4, Y(u * m)); g.lineTo(ml, Y(u * m)); g.stroke(); g.fillText(String(u), ml - 6, Y(u * m)); }
+      g.save(); g.translate(16, mt + ph / 2); g.rotate(-Math.PI / 2); g.textAlign = 'center'; g.font = '13px system-ui,sans-serif';
+      g.fillText(`${FIELD[P.f].total ? 'ρ′/ρ₀' : FIELD[P.f].name} / max`, 0, 0); g.restore();
+    } else {
+      // design of the wavelet spectra in Kolotkov et al. (2021, MNRAS 505, 3505, Fig. 2): power normalised to its maximum,
+      // white-orange-red-black colour table, thin black contour at 1 % of the maximum, cross-hatched cone of influence,
+      // period on a log axis increasing downwards, boxed axes with inward ticks; colour bar 0.0-1.0 (here on the right)
+      const np_ = P.periods.length, n1 = R.t.length, lp0 = Math.log(P.periods[0]), lp1 = Math.log(P.periods[np_ - 1]);
+      const Y = pp => mt + (Math.log(pp) - lp0) / (lp1 - lp0) * ph;          // short periods at the top
+      const dtt = R.t[1] - R.t[0], hy = ph / (np_ - 1) / 2;
+      if (!P.img) {
+        let m = 0; for (const row of P.power) for (const v of row) if (v > m) m = v; m = m || 1;
+        P.pmax = m;
+        const img = new ImageData(n1, np_), d = img.data;
+        for (let a = 0; a < np_; a++) for (let i = 0; i < n1; i++) {
+          const u = Math.min(255, Math.round(P.power[a][i] / m * 255)) * 3, q = 4 * (a * n1 + i);
+          d[q] = LUTP[u]; d[q + 1] = LUTP[u + 1]; d[q + 2] = LUTP[u + 2]; d[q + 3] = 255;
+        }
+        const off = document.createElement('canvas'); off.width = n1; off.height = np_; off.getContext('2d').putImageData(img, 0, 0);
+        P.img = off;
+        P.contour = contourSegments(P.power, 0.01 * m);                       // 1 % of the maximum power
+      }
+      g.save(); g.beginPath(); g.rect(ml, mt, pw, ph); g.clip();
+      g.imageSmoothingEnabled = true; g.drawImage(P.img, X(ta - dtt / 2), mt - hy, X(tb + dtt / 2) - X(ta - dtt / 2), ph + 2 * hy);
+      const gx = ii => X(ta + ii * dtt), gy = aa => mt + aa / (np_ - 1) * ph;  // grid index -> canvas
+      g.strokeStyle = '#000'; g.lineWidth = 0.9; g.beginPath();
+      for (const [i0, a0, i1, a1] of P.contour) { g.moveTo(gx(i0), gy(a0)); g.lineTo(gx(i1), gy(a1)); }
+      g.stroke();
+      // cone of influence: region of periods above the COI curve, cross-hatched, with its edge drawn
+      const yc = i => Y(Math.max(P.periods[0], Math.min(P.periods[np_ - 1] * 1.5, P.coi[i])));
+      g.beginPath(); g.moveTo(X(R.t[0]), mt + ph + 2);
+      for (let i = 0; i < n1; i++) g.lineTo(X(R.t[i]), yc(i));
+      g.lineTo(X(R.t[n1 - 1]), mt + ph + 2); g.closePath();
+      g.save(); g.clip(); g.strokeStyle = '#000'; g.lineWidth = 0.6; g.beginPath();
+      for (let c = -ph; c < pw + ph; c += 11) {
+        g.moveTo(ml + c, mt + ph); g.lineTo(ml + c + ph, mt);             // /
+        g.moveTo(ml + c, mt); g.lineTo(ml + c + ph, mt + ph);             // \
+      }
+      g.stroke(); g.restore();
+      g.strokeStyle = '#000'; g.lineWidth = 0.9; g.beginPath();
+      for (let i = 0; i < n1; i++) { const px = X(R.t[i]), py = yc(i); i ? g.lineTo(px, py) : g.moveTo(px, py); }
+      g.stroke(); g.restore();
+      // axes: inward ticks on all sides; log period axis with decades labelled and minor ticks
+      g.strokeStyle = '#000'; g.fillStyle = '#000'; g.lineWidth = 1; g.font = '12px system-ui,sans-serif';
+      const tick = (x0, y0, dx, dy) => { g.beginPath(); g.moveTo(x0, y0); g.lineTo(x0 + dx, y0 + dy); g.stroke(); };
+      g.textAlign = 'right'; g.textBaseline = 'middle';
+      for (let dec = -2; dec <= 2; dec++) for (let mlt = 1; mlt <= 9; mlt++) {
+        const v = mlt * Math.pow(10, dec);
+        if (v < P.periods[0] * 0.999 || v > P.periods[np_ - 1] * 1.001) continue;
+        const L = mlt === 1 ? 8 : 4, py = Y(v);
+        tick(ml, py, L, 0); tick(ml + pw, py, -L, 0);
+        if (mlt === 1) g.fillText(v.toFixed(Math.max(1, -dec)), ml - 6, py);
+      }
+      g.save(); g.translate(16, mt + ph / 2); g.rotate(-Math.PI / 2); g.textAlign = 'center'; g.font = '13px system-ui,sans-serif';
+      g.fillText('Period [w/C_Ai]', 0, 0); g.restore();
+      g.textAlign = 'center'; g.textBaseline = 'top';
+      const tt = niceTicks(ta, tb, Math.max(4, Math.floor(pw / 90))), st = tt.length > 1 ? (tt[1] - tt[0]) / 2 : 0;
+      for (const v of tt) { const px = X(v); tick(px, mt + ph, 0, -8); tick(px, mt, 0, 8); g.fillText(String(v), px, mt + ph + 6); }
+      if (st) for (let v = tt[0] - st; v <= tb; v += 2 * st) if (v >= ta) { tick(X(v), mt + ph, 0, -4); tick(X(v), mt, 0, 4); }
+      g.textBaseline = 'alphabetic'; g.font = '13px system-ui,sans-serif'; g.fillText('Time [w/C_Ai]', ml + pw / 2, h - 4);
+      // vertical colour bar on the right, labels 0.0 ... 1.0
+      const cx = ml + pw + 16, cw = 14;
+      for (let i = 0; i < ph; i++) { const li = Math.round((1 - i / (ph - 1)) * 255) * 3; g.fillStyle = `rgb(${LUTP[li]},${LUTP[li+1]},${LUTP[li+2]})`; g.fillRect(cx, mt + i, cw, 1.5); }
+      g.strokeStyle = '#000'; g.lineWidth = 1; g.strokeRect(cx + 0.5, mt + 0.5, cw, ph - 1);
+      g.fillStyle = '#000'; g.font = '11px system-ui,sans-serif'; g.textAlign = 'left'; g.textBaseline = 'middle';
+      for (let u = 0; u <= 1.0001; u += 0.2) { const py = mt + (1 - u) * (ph - 1); tick(cx + cw, py, 3, 0); g.fillText(u.toFixed(1), cx + cw + 5, py); }
+      g.save(); g.translate(cx + cw + 40, mt + ph / 2); g.rotate(-Math.PI / 2); g.textAlign = 'center'; g.font = '12px system-ui,sans-serif';
+      g.fillText('power / max', 0, 0); g.restore();
+    }
+    axesFrame(g, ml, mt, pw, ph);
+    const px = X(R.t[S.frame]);                                             // current time
+    g.strokeStyle = '#1f77b4'; g.lineWidth = 1.2; g.beginPath(); g.moveTo(px, mt); g.lineTo(px, mt + ph); g.stroke();
+  }
+}
+draw();
+start();
+})();
+</script>
+</body>
+</html>

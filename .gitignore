@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.DS_Store
+.ipynb_checkpoints/
+
+# written by the scripts on your computer
+*.part
+benchmark_result.json
+example.png
+
+# grid output of run_grid.py and downloaded batches (keep them outside the repository)
+runs/
+batches/
